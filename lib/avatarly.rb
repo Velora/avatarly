@@ -1,7 +1,6 @@
 require 'rvg/rvg'
 require 'rfc822'
 require 'pathname'
-require 'unicode_utils'
 
 class Avatarly
   BACKGROUND_COLORS = [
@@ -18,11 +17,12 @@ class Avatarly
   class << self
     def generate_avatar(text, opts={})
       if opts[:lang]
+        require 'unicode_utils'
         text = UnicodeUtils.upcase(initials(text.to_s.gsub(/[^[[:word:]] ]/,'').strip, opts), opts[:lang])
       else
         text = initials(text.to_s.gsub(/[^\w ]/,'').strip, opts).upcase
       end
-      generate_image(text, parse_options(opts)).to_blob
+      render_blob(text, parse_options(opts))
     end
 
     def root
@@ -39,13 +39,27 @@ class Avatarly
       File.join root, 'assets/fonts'
     end
 
-    def generate_image(text, opts)
-      image = Magick::RVG.new(opts[:size], opts[:size]).viewbox(0, 0, opts[:size], opts[:size]) do |canvas|
-        canvas.background_fill = opts[:background_color]
+    def background_image(opts)
+      size = opts[:size]
+      color = opts[:background_color]
+      # A plain canvas is sufficient for the built-in opaque palette.
+      # Keep RVG's compositing behavior for custom colors and transparency.
+      if BACKGROUND_COLORS.include?(color)
+        return Magick::Image.new(size, size) { |canvas| canvas.background_color = color }
+      end
+
+      Magick::RVG.new(size, size).viewbox(0, 0, size, size) do |canvas|
+        canvas.background_fill = color
       end.draw
+    end
+
+    def render_blob(text, opts)
+      image = background_image(opts)
       image.format = opts[:format]
       draw_text(image, text, opts) if text.length > 0
-      image
+      image.to_blob
+    ensure
+      image&.destroy!
     end
 
     def draw_text(canvas, text, opts)
